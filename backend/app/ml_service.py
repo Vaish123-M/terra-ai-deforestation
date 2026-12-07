@@ -20,17 +20,23 @@ class DeforestationMLService:
         self._load_artifacts()
 
     def _load_artifacts(self) -> None:
-        if MODEL_PATH.exists():
-            self.model = tf.keras.models.load_model(MODEL_PATH, compile=False)
-            print(f"[ML Service] Loaded U-Net model from {MODEL_PATH}")
-        else:
-            print(f"[ML Service] Model not found at {MODEL_PATH} — running in fallback mode.")
+        if not MODEL_PATH.is_file():
+            raise FileNotFoundError(f"U-Net model not found at {MODEL_PATH}")
+        self.model = tf.keras.models.load_model(MODEL_PATH, compile=False)
+        print(f"[ML Service] Loaded U-Net model from {MODEL_PATH}")
 
-        if STATS_PATH.exists():
-            stats = np.load(STATS_PATH)
+        if not STATS_PATH.is_file():
+            raise FileNotFoundError(f"Normalization stats not found at {STATS_PATH}")
+        with np.load(STATS_PATH) as stats:
             self.mean = np.squeeze(stats["mean"]).astype(np.float32)
             self.std = np.squeeze(stats["std"]).astype(np.float32)
-            print(f"[ML Service] Loaded normalization stats from {STATS_PATH}")
+        if self.mean.shape != (8,) or self.std.shape != (8,):
+            raise ValueError("Normalization mean and std must each contain 8 channel values")
+        if not np.isfinite(self.mean).all() or not np.isfinite(self.std).all():
+            raise ValueError("Normalization mean and std must contain only finite values")
+        if np.any(self.std <= 0):
+            raise ValueError("Normalization std values must be greater than zero")
+        print(f"[ML Service] Loaded normalization stats from {STATS_PATH}")
 
     def _array_to_base64_png(self, rgb_uint8: np.ndarray) -> str:
         img = Image.fromarray(rgb_uint8.astype(np.uint8))
@@ -53,35 +59,42 @@ class DeforestationMLService:
         overlay[mask_bool] = 0.45 * overlay[mask_bool] + 0.55 * red
         return overlay.astype(np.uint8)
 
-    def _load_or_synthesize_patch(self, patch_id: str) -> tuple[np.ndarray, bool]:
+    def _load_patch(self, patch_id: str) -> np.ndarray:
         sample_file = SAMPLES_DIR / f"{patch_id}.npy"
-        if sample_file.exists():
-            return np.load(sample_file).astype(np.float32), True
+        if not sample_file.is_file():
+            legacy_sample_file = ARTIFACTS_DIR / f"{patch_id}.npy"
+            if legacy_sample_file.is_file():
+                sample_file = legacy_sample_file
+            else:
+                raise FileNotFoundError(f"Sample patch not found: {sample_file}")
 
-        # Deterministic synthetic 256x256x8 patch if sample .npy isn't added yet
-        rng = np.random.default_rng(abs(hash(patch_id)) % (2**32))
-        patch = rng.uniform(500, 2500, size=(256, 256, 8)).astype(np.float32)
-        return patch, False
+        patch = np.load(sample_file, allow_pickle=False).astype(np.float32)
+        if patch.shape != (256, 256, 8):
+            raise ValueError(
+                f"Sample patch {sample_file} must have shape (256, 256, 8), got {patch.shape}"
+            )
+        if not np.isfinite(patch).all():
+            raise ValueError(f"Sample patch {sample_file} contains non-finite values")
+        return patch
 
     def predict_patch(self, patch_id: str, threshold: float = 0.5) -> Dict[str, Any]:
-        raw_patch, is_real_sample = self._load_or_synthesize_patch(patch_id)
+        raw_patch = self._load_patch(patch_id)
         before_4b = raw_patch[:, :, :4]
         after_4b = raw_patch[:, :, 4:8]
 
         before_rgb = self._band4_to_rgb(before_4b)
         after_rgb = self._band4_to_rgb(after_4b)
 
-        if self.model is not None:
-            x = raw_patch.copy()
-            if self.mean is not None and self.std is not None:
-                x = (x - self.mean) / (self.std + 1e-6)
-            prob_map = self.model.predict(np.expand_dims(x, axis=0), verbose=0)[0, :, :, 0]
-            binary_mask = (prob_map >= threshold).astype(np.uint8)
-            mode = "unet_live" if is_real_sample else "unet_live_synthetic_patch"
-        else:
-            binary_mask = np.zeros((256, 256), dtype=np.uint8)
-            binary_mask[90:140, 100:150] = 1
-            mode = "demo_fallback"
+        if self.model is None or self.mean is None or self.std is None:
+            raise RuntimeError("U-Net model and normalization stats must be loaded before prediction")
+        x = (raw_patch - self.mean.reshape((1, 1, 8))) / self.std.reshape((1, 1, 8))
+        predictions = self.model.predict(np.expand_dims(x, axis=0), verbose=0)
+        if predictions.shape != (1, 256, 256, 1):
+            raise ValueError(
+                f"U-Net output must have shape (1, 256, 256, 1), got {predictions.shape}"
+            )
+        prob_map = predictions[0, :, :, 0]
+        binary_mask = (prob_map >= threshold).astype(np.uint8)
 
         overlay_rgb = self._create_overlay(after_rgb, binary_mask)
 
@@ -95,7 +108,7 @@ class DeforestationMLService:
             "total_pixels": total_pixels,
             "forest_loss_hectares": forest_loss_hectares,
             "forest_loss_percent": forest_loss_percent,
-            "model_mode": mode,
+            "model_mode": "unet_live",
             "before_image_b64": self._array_to_base64_png(before_rgb),
             "after_image_b64": self._array_to_base64_png(after_rgb),
             "mask_overlay_b64": self._array_to_base64_png(overlay_rgb),

@@ -99,10 +99,13 @@ def predict_deforestation(payload: PredictionRequest):
     if not region:
         raise HTTPException(status_code=404, detail="Region not found")
 
-    result = ml_service.predict_patch(
-        patch_id=payload.patch_id,
-        threshold=payload.threshold,
-    )
+    try:
+        result = ml_service.predict_patch(
+            patch_id=payload.patch_id,
+            threshold=payload.threshold,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     return PredictionResponse(
         report_id=f"RPT-{uuid.uuid4().hex[:6].upper()}",
