@@ -5,12 +5,33 @@ from typing import List
 
 from app.schemas import RegionInfo, PredictionRequest, PredictionResponse
 from app.ml_service import ml_service
+from fastapi import Depends, Query
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from datetime import date, datetime, time
+from typing import Optional
+
+from app.database import (
+    create_tables,
+    get_db,
+    User,
+    AnalysisReport
+)
+
+from app.schemas import (
+    UserCreate,
+    UserResponse,
+    ReportCreate,
+    ReportResponse
+)
 
 app = FastAPI(
     title="TERRA / AI — Deforestation Detection API",
     description="Bi-temporal Sentinel-2 U-Net inference backend for forest loss detection.",
     version="1.0.0",
 )
+# Initialize SQLite database tables
+create_tables()
 
 app.add_middleware(
     CORSMiddleware,
@@ -123,3 +144,134 @@ def predict_deforestation(payload: PredictionRequest):
         after_image_b64=result["after_image_b64"],
         mask_overlay_b64=result["mask_overlay_b64"],
     )
+
+# ==========================================
+# ROLE 2: USER AND SAVED REPORTS API
+# ==========================================
+
+
+# CREATE USER
+@app.post("/users", response_model=UserResponse)
+def create_user(
+    payload: UserCreate,
+    db: Session = Depends(get_db)
+):
+    existing_user = db.query(User).filter(
+        User.email == payload.email
+    ).first()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=409,
+            detail="Email already registered"
+        )
+
+    user = User(**payload.model_dump())
+
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    return user
+
+
+# SAVE DEF0RESTATION REPORT
+@app.post("/reports", response_model=ReportResponse)
+def save_report(
+    payload: ReportCreate,
+    db: Session = Depends(get_db)
+):
+    if payload.user_id is not None:
+        user = db.query(User).filter(
+            User.id == payload.user_id
+        ).first()
+
+        if not user:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found"
+            )
+
+    report = AnalysisReport(**payload.model_dump())
+
+    db.add(report)
+
+    try:
+        db.commit()
+        db.refresh(report)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Report ID already exists"
+        )
+
+    return report
+
+
+# GET ALL REPORTS WITH FILTERS
+@app.get("/reports", response_model=List[ReportResponse])
+def get_reports(
+    region: Optional[str] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    user_id: Optional[int] = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db)
+):
+    query = db.query(AnalysisReport)
+
+    # Filter by region
+    if region:
+        query = query.filter(
+            AnalysisReport.region.ilike(f"%{region}%")
+        )
+
+    # Filter by start date
+    if start_date:
+        query = query.filter(
+            AnalysisReport.created_at >= datetime.combine(
+                start_date, time.min
+            )
+        )
+
+    # Filter by end date
+    if end_date:
+        query = query.filter(
+            AnalysisReport.created_at <= datetime.combine(
+                end_date, time.max
+            )
+        )
+
+    # Filter by user
+    if user_id is not None:
+        query = query.filter(
+            AnalysisReport.user_id == user_id
+        )
+
+    return (
+        query.order_by(AnalysisReport.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+
+# GET INDIVIDUAL REPORT
+@app.get("/reports/{report_id}", response_model=ReportResponse)
+def get_report(
+    report_id: str,
+    db: Session = Depends(get_db)
+):
+    report = db.query(AnalysisReport).filter(
+        AnalysisReport.report_id == report_id
+    ).first()
+
+    if not report:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found"
+        )
+
+    return report
