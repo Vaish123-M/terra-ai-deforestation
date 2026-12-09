@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import uuid
 from typing import List
 
-from app.auth import router as auth_router, get_current_user, require_role
+from app.auth import router as auth_router, get_current_user
 from app.schemas import RegionInfo, PredictionRequest, PredictionResponse
 from app.ml_service import ml_service
 from fastapi import Depends, Query
