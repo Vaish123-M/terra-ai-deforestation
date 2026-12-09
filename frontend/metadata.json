@@ -1,0 +1,8 @@
+{
+  "name": "TERRA / AI - Environmental Satellite Intelligence",
+  "description": "Automated ML Pipeline for Satellite Imagery Analysis — Satellite-Based Deforestation Detection Using Sentinel-2 and U-Net in Joda, Odisha, India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
