@@ -1,8 +1,9 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import uuid
 from typing import List
 
+from app.auth import router as auth_router, get_current_user, require_role
 from app.schemas import RegionInfo, PredictionRequest, PredictionResponse
 from app.ml_service import ml_service
 
@@ -11,6 +12,8 @@ app = FastAPI(
     description="Bi-temporal Sentinel-2 U-Net inference backend for forest loss detection.",
     version="1.0.0",
 )
+
+app.include_router(auth_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -94,7 +97,10 @@ def get_regions():
 
 
 @app.post("/predict", response_model=PredictionResponse)
-def predict_deforestation(payload: PredictionRequest):
+def predict_deforestation(
+    payload: PredictionRequest,
+    current_user: dict = Depends(get_current_user),
+):
     region = next((r for r in REGIONS_DATA if r.id == payload.region_id), None)
     if not region:
         raise HTTPException(status_code=404, detail="Region not found")
@@ -109,6 +115,12 @@ def predict_deforestation(payload: PredictionRequest):
 
     return PredictionResponse(
         report_id=f"RPT-{uuid.uuid4().hex[:6].upper()}",
+        generated_by={
+            "name": current_user["full_name"],
+            "email": current_user["email"],
+            "role": current_user["role"],
+            "organization": current_user["organization"],
+        },
         region=f"{region.name}, {region.state}",
         coordinates=region.coordinates,
         patch_id=payload.patch_id,

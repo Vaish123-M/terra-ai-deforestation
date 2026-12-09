@@ -16,8 +16,16 @@ class PredictionRequest(BaseModel):
     threshold: float = Field(default=0.5, ge=0.05, le=0.95)
 
 
+class PredictionGeneratedBy(BaseModel):
+    name: str
+    email: str
+    role: str
+    organization: str
+
+
 class PredictionResponse(BaseModel):
     report_id: str
+    generated_by: PredictionGeneratedBy
     region: str
     coordinates: str
     patch_id: str
