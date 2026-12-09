@@ -6,3 +6,6 @@ pillow
 python-multipart
 tensorflow
 sqlalchemy
+PyJWT
+passlib[bcrypt]
+bcrypt<4.1
