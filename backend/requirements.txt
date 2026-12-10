@@ -10,3 +10,4 @@ sqlalchemy
 PyJWT
 passlib[bcrypt]
 bcrypt<4.1
+reportlab

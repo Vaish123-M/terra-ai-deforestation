@@ -2,6 +2,8 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import uuid
 from typing import List
+from fastapi.responses import StreamingResponse, Response
+from app.report_generator import generate_pdf_report, generate_csv_report
 
 from app.auth import router as auth_router, get_current_user
 from app.schemas import RegionInfo, PredictionRequest, PredictionResponse
@@ -205,7 +207,9 @@ def save_report(
                 detail="User not found"
             )
 
-    report = AnalysisReport(**payload.model_dump(exclude={"generated_by"}))
+    report_data = payload.model_dump(exclude={"generated_by"})
+
+    report = AnalysisReport(**report_data)
 
     db.add(report)
 
@@ -288,6 +292,62 @@ def get_report(
         )
 
     return report
+# ==========================================
+# ROLE 4: PDF REPORT DOWNLOAD API
+# ==========================================
+
+@app.get("/reports/{report_id}/pdf")
+def download_pdf_report(
+    report_id: str,
+    db: Session = Depends(get_db)
+):
+    report = db.query(AnalysisReport).filter(
+        AnalysisReport.report_id == report_id
+    ).first()
+
+    if not report:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found"
+        )
+
+    pdf_buffer = generate_pdf_report(report)
+
+    return StreamingResponse(
+        pdf_buffer,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report_id}.pdf"'
+        }
+    )
+# ==========================================
+# ROLE 4: CSV REPORT DOWNLOAD API
+# ==========================================
+
+@app.get("/reports/{report_id}/csv")
+def download_csv_report(
+    report_id: str,
+    db: Session = Depends(get_db)
+):
+    report = db.query(AnalysisReport).filter(
+        AnalysisReport.report_id == report_id
+    ).first()
+
+    if not report:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found"
+        )
+
+    csv_data = generate_csv_report(report)
+
+    return Response(
+        content=csv_data.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report_id}.csv"'
+        }
+    )
 
 
 # DELETE REPORT
