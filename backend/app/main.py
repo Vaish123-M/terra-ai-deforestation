@@ -39,6 +39,7 @@ app.include_router(auth_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_origin_regex=".*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -204,7 +205,7 @@ def save_report(
                 detail="User not found"
             )
 
-    report = AnalysisReport(**payload.model_dump())
+    report = AnalysisReport(**payload.model_dump(exclude={"generated_by"}))
 
     db.add(report)
 
@@ -287,3 +288,24 @@ def get_report(
         )
 
     return report
+
+
+# DELETE REPORT
+@app.delete("/reports/{report_id}")
+def delete_report(
+    report_id: str,
+    db: Session = Depends(get_db)
+):
+    report = db.query(AnalysisReport).filter(
+        AnalysisReport.report_id == report_id
+    ).first()
+
+    if not report:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found"
+        )
+
+    db.delete(report)
+    db.commit()
+    return {"deleted": True, "report_id": report_id}
