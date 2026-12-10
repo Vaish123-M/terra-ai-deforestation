@@ -20,10 +20,14 @@ import {
   checkHealth,
   fetchRegions,
   runPrediction,
+  saveReportToBackend,
+  fetchReportsFromBackend,
+  deleteReportFromBackend,
   RegionInfo,
   PredictionResponse,
   HealthResponse,
   SavedReport,
+  BackendReport,
 } from '../services/api';
 import { downloadCSVReport, downloadPDFReport } from '../utils/reportExport';
 import { UserSession } from './LoginPage';
@@ -76,15 +80,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
     loadInitialData();
   }, []);
 
+  const mapBackendReport = (r: BackendReport): SavedReport => ({
+    report_id: r.report_id,
+    region_id: r.region_id,
+    region: r.region,
+    coordinates: r.coordinates || '',
+    patch_id: r.patch_id,
+    threshold: r.threshold,
+    deforested_pixels: r.deforested_pixels,
+    total_pixels: r.total_pixels,
+    forest_loss_hectares: r.forest_loss_hectares,
+    forest_loss_percent: r.forest_loss_percent,
+    severity: r.severity,
+    model_mode: r.model_mode || 'unet_live',
+    before_image_b64: r.before_image_b64 || '',
+    after_image_b64: r.after_image_b64 || '',
+    mask_overlay_b64: r.mask_overlay_b64 || '',
+    timestamp: r.created_at,
+    user_role: user.role,
+  });
+
   const loadInitialData = async () => {
     setHealthError(null);
     try {
-      const [h, r] = await Promise.all([checkHealth(), fetchRegions()]);
+      const [h, r, backendReports] = await Promise.all([
+        checkHealth(),
+        fetchRegions(),
+        fetchReportsFromBackend().catch(() => [] as BackendReport[]),
+      ]);
       setHealth(h);
       setRegions(r);
       if (r.length > 0) {
         setSelectedRegionId(r[0].id);
         setSelectedPatchId(r[0].sample_patches[0] || '');
+      }
+      if (backendReports.length > 0) {
+        const mapped = backendReports.map(mapBackendReport);
+        setSavedReports(mapped);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped));
       }
     } catch (err: any) {
       setHealthError(err?.message || 'Unable to connect to FastAPI backend');
@@ -126,15 +159,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setIsRunning(true);
     setErrorMsg(null);
     try {
-      const res = await runPrediction({
-        region_id: selectedRegionId,
-        patch_id: selectedPatchId,
-        threshold,
-      });
+      const res = await runPrediction(
+        {
+          region_id: selectedRegionId,
+          patch_id: selectedPatchId,
+          threshold,
+        },
+        user.access_token
+      );
       setResult(res);
+
+      // Persist report to backend database
+      saveReportToBackend({
+        ...res,
+        region_id: selectedRegionId,
+      }).catch((saveErr) => {
+        console.warn('Could not persist report to backend DB:', saveErr);
+      });
 
       const newReport: SavedReport = {
         ...res,
+        region_id: selectedRegionId,
         timestamp: new Date().toISOString(),
         user_role: user.role,
         date_range: dateRange,
@@ -149,10 +194,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
-  const handleDeleteReport = (reportId: string) => {
+  const handleDeleteReport = async (reportId: string) => {
     const updated = savedReports.filter((r) => r.report_id !== reportId);
     setSavedReports(updated);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    deleteReportFromBackend(reportId).catch((err) => {
+      console.warn('Could not delete report from backend DB:', err);
+    });
   };
 
   const getSeverityBadge = (severity: string) => {

@@ -1,12 +1,30 @@
 import React, { useState } from 'react';
-import { Shield, Trees, Microscope, ArrowRight, Sparkles, ArrowLeft } from 'lucide-react';
+import {
+  Shield,
+  Trees,
+  Microscope,
+  ArrowRight,
+  Sparkles,
+  ArrowLeft,
+  Loader2,
+  AlertTriangle,
+} from 'lucide-react';
+import {
+  demoLogin,
+  loginUser,
+  signupUser,
+  UserRole,
+  AuthResponse,
+} from '../services/api';
 
-export type UserRole = 'Forest Officer' | 'NGO' | 'Researcher';
+export type { UserRole };
 
 export interface UserSession {
   name: string;
   email: string;
   role: UserRole;
+  organization?: string;
+  access_token: string;
 }
 
 interface LoginPageProps {
@@ -22,7 +40,7 @@ const ROLES: { id: UserRole; label: string; desc: string; icon: React.ReactNode 
     icon: <Shield className="w-5 h-5" />,
   },
   {
-    id: 'NGO',
+    id: 'NGO Analyst',
     label: 'NGO / Conservationist',
     desc: 'Community monitoring, canopy loss tracking & advocacy',
     icon: <Trees className="w-5 h-5" />,
@@ -35,26 +53,64 @@ const ROLES: { id: UserRole; label: string; desc: string; icon: React.ReactNode 
   },
 ];
 
+function toSession(auth: AuthResponse): UserSession {
+  return {
+    name: auth.user.full_name,
+    email: auth.user.email,
+    role: auth.user.role,
+    organization: auth.user.organization,
+    access_token: auth.access_token,
+  };
+}
+
 export const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack }) => {
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [selectedRole, setSelectedRole] = useState<UserRole>('Forest Officer');
   const [name, setName] = useState('');
+  const [organization, setOrganization] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onLogin({
-      name: name.trim() || `${selectedRole} User`,
-      email: email.trim() || `${selectedRole.toLowerCase().replace(/\s+/g, '.')}@terra-ai.org`,
-      role: selectedRole,
-    });
+    setErrorMsg(null);
+    if (!email.trim() || !password) {
+      setErrorMsg('Please enter both email and password.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const auth =
+        mode === 'login'
+          ? await loginUser(email.trim(), password)
+          : await signupUser({
+              email: email.trim(),
+              password,
+              full_name: name.trim() || `${selectedRole} User`,
+              organization: organization.trim() || 'Terra AI Field Unit',
+              role: selectedRole,
+            });
+      onLogin(toSession(auth));
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Authentication failed. Check backend connection.');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleDemoLogin = () => {
-    onLogin({
-      name: 'Demo Officer (Joda Division)',
-      email: 'demo@terra-ai.org',
-      role: selectedRole,
-    });
+  const handleDemoLogin = async () => {
+    setErrorMsg(null);
+    setLoading(true);
+    try {
+      const auth = await demoLogin(selectedRole);
+      onLogin(toSession(auth));
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Demo login failed. Make sure the FastAPI backend is running.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -89,10 +145,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack }) => {
           {/* 1-Click Demo Login */}
           <button
             type="button"
+            disabled={loading}
             onClick={handleDemoLogin}
-            className="w-full mt-6 py-3 px-4 bg-[#B6F36B] hover:bg-[#D1FF99] text-[#080F0B] font-semibold text-sm rounded-sm flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(182,243,107,0.2)]"
+            className="w-full mt-6 py-3 px-4 bg-[#B6F36B] hover:bg-[#D1FF99] disabled:opacity-60 text-[#080F0B] font-semibold text-sm rounded-sm flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(182,243,107,0.2)]"
           >
-            <Sparkles className="w-4 h-4" />
+            {loading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
             <span>1-Click Demo Login ({selectedRole})</span>
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -100,9 +161,40 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack }) => {
           <div className="relative my-6 flex items-center">
             <div className="flex-grow border-t border-[#2B382E]" />
             <span className="px-3 text-[11px] font-mono uppercase tracking-widest text-[#6B7A6E]">
-              Or Sign In With Role
+              Or {mode === 'login' ? 'Sign In' : 'Create Account'}
             </span>
             <div className="flex-grow border-t border-[#2B382E]" />
+          </div>
+
+          <div className="flex gap-2 mb-4">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setErrorMsg(null);
+              }}
+              className={`flex-1 py-1.5 text-xs font-mono rounded-sm border transition-colors ${
+                mode === 'login'
+                  ? 'bg-[#183B28]/70 border-[#B6F36B] text-[#B6F36B]'
+                  : 'bg-[#080F0B]/60 border-[#2B382E] text-[#A0ABA0]'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setErrorMsg(null);
+              }}
+              className={`flex-1 py-1.5 text-xs font-mono rounded-sm border transition-colors ${
+                mode === 'signup'
+                  ? 'bg-[#183B28]/70 border-[#B6F36B] text-[#B6F36B]'
+                  : 'bg-[#080F0B]/60 border-[#2B382E] text-[#A0ABA0]'
+              }`}
+            >
+              Sign Up
+            </button>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -137,38 +229,88 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onBack }) => {
               </div>
             </div>
 
+            {mode === 'signup' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs font-mono text-[#A0ABA0] mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Dr. A. Verma"
+                    className="w-full px-3 py-2 bg-[#080F0B] border border-[#2B382E] focus:border-[#B6F36B] rounded-sm text-sm text-[#F4F4EA] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-mono text-[#A0ABA0] mb-1">
+                    Organization
+                  </label>
+                  <input
+                    type="text"
+                    value={organization}
+                    onChange={(e) => setOrganization(e.target.value)}
+                    placeholder="e.g. Odisha Forest Dept"
+                    className="w-full px-3 py-2 bg-[#080F0B] border border-[#2B382E] focus:border-[#B6F36B] rounded-sm text-sm text-[#F4F4EA] outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
                 <label className="block text-xs font-mono text-[#A0ABA0] mb-1">
-                  Full Name
+                  Email
                 </label>
                 <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Dr. A. Verma"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="officer@terra.ai"
                   className="w-full px-3 py-2 bg-[#080F0B] border border-[#2B382E] focus:border-[#B6F36B] rounded-sm text-sm text-[#F4F4EA] outline-none"
                 />
               </div>
               <div>
                 <label className="block text-xs font-mono text-[#A0ABA0] mb-1">
-                  Email / ID
+                  Password
                 </label>
                 <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="officer@forest.gov.in"
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="demo123"
                   className="w-full px-3 py-2 bg-[#080F0B] border border-[#2B382E] focus:border-[#B6F36B] rounded-sm text-sm text-[#F4F4EA] outline-none"
                 />
               </div>
             </div>
 
+            {mode === 'login' && (
+              <p className="text-[11px] font-mono text-[#6B7A6E]">
+                Demo credentials: <span className="text-[#A0ABA0]">officer@terra.ai</span> /{' '}
+                <span className="text-[#A0ABA0]">demo123</span>
+              </p>
+            )}
+
+            {errorMsg && (
+              <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-sm text-xs text-red-300 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
             <button
               type="submit"
-              className="w-full py-2.5 px-4 bg-[#183B28] hover:bg-[#214F36] border border-[#B6F36B]/40 text-[#F4F4EA] font-medium text-sm rounded-sm transition-colors"
+              disabled={loading}
+              className="w-full py-2.5 px-4 bg-[#183B28] hover:bg-[#214F36] disabled:opacity-60 border border-[#B6F36B]/40 text-[#F4F4EA] font-medium text-sm rounded-sm transition-colors"
             >
-              Continue as {selectedRole}
+              {loading
+                ? 'Authenticating...'
+                : mode === 'login'
+                ? 'Sign In'
+                : `Create Account (${selectedRole})`}
             </button>
           </form>
         </div>

@@ -15,13 +15,16 @@ import { Footer } from './components/Footer';
 import { DownloadModal } from './components/DownloadModal';
 import { LoginPage, UserSession } from './components/LoginPage';
 import { Dashboard } from './components/Dashboard';
+import { demoLogin } from './services/api';
 
 export default function App() {
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [user, setUser] = useState<UserSession | null>(() => {
     try {
       const raw = localStorage.getItem('terra_user_v1');
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.access_token ? parsed : null;
     } catch {
       return null;
     }
@@ -35,20 +38,28 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleNavigate = (target: 'login' | 'dashboard' | 'history') => {
+  const handleNavigate = async (target: 'login' | 'dashboard' | 'history') => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (target === 'login') {
       setView('login');
       return;
     }
     if (!user) {
-      const demoUser: UserSession = {
-        name: 'Demo Officer (Joda Division)',
-        email: 'demo@terra-ai.org',
-        role: 'Forest Officer',
-      };
-      setUser(demoUser);
-      localStorage.setItem('terra_user_v1', JSON.stringify(demoUser));
+      try {
+        const auth = await demoLogin('Forest Officer');
+        const demoUser: UserSession = {
+          name: auth.user.full_name,
+          email: auth.user.email,
+          role: auth.user.role,
+          organization: auth.user.organization,
+          access_token: auth.access_token,
+        };
+        setUser(demoUser);
+        localStorage.setItem('terra_user_v1', JSON.stringify(demoUser));
+      } catch {
+        setView('login');
+        return;
+      }
     }
     setDashboardTab(target === 'history' ? 'history' : 'analyze');
     setView('dashboard');
