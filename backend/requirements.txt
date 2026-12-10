@@ -4,7 +4,8 @@ pydantic
 numpy
 pillow
 python-multipart
-tensorflow
+tensorflow-cpu>=2.16.1; sys_platform == "linux"
+tensorflow>=2.16.1; sys_platform != "linux"
 sqlalchemy
 PyJWT
 passlib[bcrypt]

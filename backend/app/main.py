@@ -41,6 +41,7 @@ app.include_router(auth_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_origin_regex=".*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -328,7 +329,6 @@ def download_csv_report(
     report_id: str,
     db: Session = Depends(get_db)
 ):
-    # Find saved report
     report = db.query(AnalysisReport).filter(
         AnalysisReport.report_id == report_id
     ).first()
@@ -339,10 +339,8 @@ def download_csv_report(
             detail="Report not found"
         )
 
-    # Generate CSV
     csv_data = generate_csv_report(report)
 
-    # Return downloadable UTF-8 CSV
     return Response(
         content=csv_data.encode("utf-8"),
         media_type="text/csv; charset=utf-8",
@@ -350,3 +348,24 @@ def download_csv_report(
             "Content-Disposition": f'attachment; filename="{report_id}.csv"'
         }
     )
+
+
+# DELETE REPORT
+@app.delete("/reports/{report_id}")
+def delete_report(
+    report_id: str,
+    db: Session = Depends(get_db)
+):
+    report = db.query(AnalysisReport).filter(
+        AnalysisReport.report_id == report_id
+    ).first()
+
+    if not report:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found"
+        )
+
+    db.delete(report)
+    db.commit()
+    return {"deleted": True, "report_id": report_id}
